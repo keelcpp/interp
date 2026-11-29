@@ -132,7 +132,8 @@ void compute_pchip_slopes(const f64* h, const f64* delta, usize n, f64* d) noexc
     d[0] = ((2.0 * h[0] + h[1]) * delta[0] - h[0] * delta[1]) / (h[0] + h[1]);
     if (sign_i32(d[0]) != sign_i32(delta[0])) {
         d[0] = 0.0;
-    } else if (sign_i32(delta[0]) != sign_i32(delta[1]) && keel::abs(d[0]) > keel::abs(3.0 * delta[0])) {
+    } else if (sign_i32(delta[0]) != sign_i32(delta[1]) &&
+               keel::abs(d[0]) > keel::abs(3.0 * delta[0])) {
         d[0] = 3.0 * delta[0];
     }
 
@@ -236,20 +237,21 @@ void eval_hermite(const f64* x, const f64* y, const f64* h, const f64* d, usize 
     }
 }
 
-void build_vpad_2d(const f64* v, usize rows, usize cols, Array<f64>& vpad) {
+void build_vpad_2d(MatRef<f64> v, Array<f64>& vpad) {
+    const usize rows = v.rows();
+    const usize cols = v.cols();
     const usize pr = rows + 2;
     const usize pc = cols + 2;
     vpad.assign(pr * pc, 0.0);
     auto at = [&](usize i, usize j) -> f64& { return vpad[j * pr + i]; };
     for (usize j = 0; j < cols; ++j) {
         for (usize i = 0; i < rows; ++i) {
-            at(i + 1, j + 1) = v[j * rows + i];
+            at(i + 1, j + 1) = v(i, j);
         }
     }
     for (usize j = 0; j < cols; ++j) {
-        const f64* col = v + j * rows;
-        at(0, j + 1) = 3.0 * col[0] - 3.0 * col[1] + col[2];
-        at(rows + 1, j + 1) = 3.0 * col[rows - 1] - 3.0 * col[rows - 2] + col[rows - 3];
+        at(0, j + 1) = 3.0 * v(0, j) - 3.0 * v(1, j) + v(2, j);
+        at(rows + 1, j + 1) = 3.0 * v(rows - 1, j) - 3.0 * v(rows - 2, j) + v(rows - 3, j);
     }
     for (usize i = 0; i < pr; ++i) {
         at(i, 0) = 3.0 * at(i, 1) - 3.0 * at(i, 2) + at(i, 3);
@@ -257,8 +259,10 @@ void build_vpad_2d(const f64* v, usize rows, usize cols, Array<f64>& vpad) {
     }
 }
 
-f64 sample_2d_basic(const f64* v, const f64* vpad, usize rows, usize cols, const f64* x_grid,
-                    const f64* y_grid, f64 xq, f64 yq, Interp2Method method) noexcept {
+f64 sample_2d_basic(MatRef<f64> v, const f64* vpad, const f64* x_grid, const f64* y_grid, f64 xq,
+                    f64 yq, Interp2Method method) noexcept {
+    const usize rows = v.rows();
+    const usize cols = v.cols();
     const usize ix = find_cell(x_grid, cols, xq);
     const usize iy = find_cell(y_grid, rows, yq);
     if (ix == kInvalidIndex || iy == kInvalidIndex) return Limits<f64>::quiet_nan();
@@ -285,15 +289,15 @@ f64 sample_2d_basic(const f64* v, const f64* vpad, usize rows, usize cols, const
     if (method == Interp2Method::Nearest) {
         const usize cx = (xq - x_grid[ix] <= x_grid[ix + 1] - xq) ? ix : (ix + 1);
         const usize cy = (yq - y_grid[iy] <= y_grid[iy + 1] - yq) ? iy : (iy + 1);
-        return v[cx * rows + cy];
+        return v(cy, cx);
     }
 
     const f64 tx = (xq - x_grid[ix]) / (x_grid[ix + 1] - x_grid[ix]);
     const f64 ty = (yq - y_grid[iy]) / (y_grid[iy + 1] - y_grid[iy]);
-    const f64 v00 = v[ix * rows + iy];
-    const f64 v10 = v[(ix + 1) * rows + iy];
-    const f64 v01 = v[ix * rows + (iy + 1)];
-    const f64 v11 = v[(ix + 1) * rows + (iy + 1)];
+    const f64 v00 = v(iy, ix);
+    const f64 v10 = v(iy, ix + 1);
+    const f64 v01 = v(iy + 1, ix);
+    const f64 v11 = v(iy + 1, ix + 1);
     return (1.0 - tx) * (1.0 - ty) * v00 + tx * (1.0 - ty) * v10 + (1.0 - tx) * ty * v01 +
            tx * ty * v11;
 }
@@ -327,16 +331,26 @@ bool is_uniform_grid(ArrayRef<f64> grid) noexcept {
 // 2. 1D Interpolation
 // ============================================================================
 
-bool interp1(ArrayRef<f64> x, ArrayRef<f64> y, ArrayRef<f64> xq, MutArrayRef<f64> out,
-             Interp1Method method, ExtrapMode extrap, f64 extrap_val, Allocator* scratch_alloc) {
+Error interp1(ArrayRef<f64> x, ArrayRef<f64> y, ArrayRef<f64> xq, MutArrayRef<f64> out,
+              Allocator* scratch_alloc) {
+    return interp1(x, y, xq, Interp1Options{}, out, scratch_alloc);
+}
+
+Error interp1(ArrayRef<f64> x, ArrayRef<f64> y, ArrayRef<f64> xq, const Interp1Options& opts,
+              MutArrayRef<f64> out, Allocator* scratch_alloc) {
     const usize n = x.size();
     const usize nq = xq.size();
-    if (n < 2 || y.size() != n || out.size() < nq || !is_strictly_increasing(x)) return false;
-    if (nq == 0) return true;
+    if (n < 2 || y.size() != n || out.size() < nq || !is_strictly_increasing(x)) {
+        return ErrorCode::InvalidArgument;
+    }
+    if (nq == 0) return Error::ok();
 
     ArenaTemp scratch = get_scratch(scratch_alloc);
     Allocator* salloc = scratch.allocator();
     const f64 nan = Limits<f64>::quiet_nan();
+    const Interp1Method method = opts.method;
+    const ExtrapMode extrap = opts.extrap;
+    const f64 extrap_val = opts.extrap_val;
 
     switch (method) {
         case Interp1Method::Linear:
@@ -373,7 +387,6 @@ bool interp1(ArrayRef<f64> x, ArrayRef<f64> y, ArrayRef<f64> xq, MutArrayRef<f64
                     out[k] = nan;
                     continue;
                 }
-                // Lower bound binary search: first index with x[idx] >= q.
                 usize lo = 0;
                 usize hi = n - 1;
                 while (lo < hi) {
@@ -471,19 +484,19 @@ bool interp1(ArrayRef<f64> x, ArrayRef<f64> y, ArrayRef<f64> xq, MutArrayRef<f64
                 break;
         }
     }
-    return true;
+    return Error::ok();
 }
 
 // ============================================================================
 // 3. Piecewise Polynomial Builders & Evaluation (PP-Form)
 // ============================================================================
 
-bool spline_pp_coefs(ArrayRef<f64> x, ArrayRef<f64> y, MutArrayRef<f64> coefs_colmajor,
-                     Allocator* scratch_alloc) {
+Error spline_pp_coefs(ArrayRef<f64> x, ArrayRef<f64> y, MutMatRef<f64> coefs,
+                      Allocator* scratch_alloc) {
     const usize n = x.size();
-    if (n < 2 || y.size() != n || !is_strictly_increasing(x)) return false;
+    if (n < 2 || y.size() != n || !is_strictly_increasing(x)) return ErrorCode::InvalidArgument;
     const usize nm1 = n - 1;
-    if (coefs_colmajor.size() / 4 < nm1) return false;
+    if (coefs.rows() != nm1 || coefs.cols() != 4) return ErrorCode::InvalidArgument;
 
     ArenaTemp scratch = get_scratch(scratch_alloc);
     Allocator* salloc = scratch.allocator();
@@ -494,21 +507,20 @@ bool spline_pp_coefs(ArrayRef<f64> x, ArrayRef<f64> y, MutArrayRef<f64> coefs_co
 
     for (usize i = 0; i < nm1; ++i) {
         const f64 hi = h[i];
-        coefs_colmajor[i + 0 * nm1] = (sigma[i + 1] - sigma[i]) / (6.0 * hi);
-        coefs_colmajor[i + 1 * nm1] = 0.5 * sigma[i];
-        coefs_colmajor[i + 2 * nm1] =
-            (y[i + 1] - y[i]) / hi - hi * (2.0 * sigma[i] + sigma[i + 1]) / 6.0;
-        coefs_colmajor[i + 3 * nm1] = y[i];
+        coefs(i, 0) = (sigma[i + 1] - sigma[i]) / (6.0 * hi);
+        coefs(i, 1) = 0.5 * sigma[i];
+        coefs(i, 2) = (y[i + 1] - y[i]) / hi - hi * (2.0 * sigma[i] + sigma[i + 1]) / 6.0;
+        coefs(i, 3) = y[i];
     }
-    return true;
+    return Error::ok();
 }
 
-bool pchip_pp_coefs(ArrayRef<f64> x, ArrayRef<f64> y, MutArrayRef<f64> coefs_colmajor,
-                    Allocator* scratch_alloc) {
+Error pchip_pp_coefs(ArrayRef<f64> x, ArrayRef<f64> y, MutMatRef<f64> coefs,
+                     Allocator* scratch_alloc) {
     const usize n = x.size();
-    if (n < 2 || y.size() != n || !is_strictly_increasing(x)) return false;
+    if (n < 2 || y.size() != n || !is_strictly_increasing(x)) return ErrorCode::InvalidArgument;
     const usize nm1 = n - 1;
-    if (coefs_colmajor.size() / 4 < nm1) return false;
+    if (coefs.rows() != nm1 || coefs.cols() != 4) return ErrorCode::InvalidArgument;
 
     ArenaTemp scratch = get_scratch(scratch_alloc);
     Allocator* salloc = scratch.allocator();
@@ -523,20 +535,20 @@ bool pchip_pp_coefs(ArrayRef<f64> x, ArrayRef<f64> y, MutArrayRef<f64> coefs_col
 
     for (usize i = 0; i < nm1; ++i) {
         const f64 hi = h[i];
-        coefs_colmajor[i + 0 * nm1] = (d[i] + d[i + 1] - 2.0 * delta[i]) / (hi * hi);
-        coefs_colmajor[i + 1 * nm1] = (3.0 * delta[i] - 2.0 * d[i] - d[i + 1]) / hi;
-        coefs_colmajor[i + 2 * nm1] = d[i];
-        coefs_colmajor[i + 3 * nm1] = y[i];
+        coefs(i, 0) = (d[i] + d[i + 1] - 2.0 * delta[i]) / (hi * hi);
+        coefs(i, 1) = (3.0 * delta[i] - 2.0 * d[i] - d[i + 1]) / hi;
+        coefs(i, 2) = d[i];
+        coefs(i, 3) = y[i];
     }
-    return true;
+    return Error::ok();
 }
 
-bool makima_pp_coefs(ArrayRef<f64> x, ArrayRef<f64> y, MutArrayRef<f64> coefs_colmajor,
-                     Allocator* scratch_alloc) {
+Error makima_pp_coefs(ArrayRef<f64> x, ArrayRef<f64> y, MutMatRef<f64> coefs,
+                      Allocator* scratch_alloc) {
     const usize n = x.size();
-    if (n < 2 || y.size() != n || !is_strictly_increasing(x)) return false;
+    if (n < 2 || y.size() != n || !is_strictly_increasing(x)) return ErrorCode::InvalidArgument;
     const usize nm1 = n - 1;
-    if (coefs_colmajor.size() / 4 < nm1) return false;
+    if (coefs.rows() != nm1 || coefs.cols() != 4) return ErrorCode::InvalidArgument;
 
     ArenaTemp scratch = get_scratch(scratch_alloc);
     Allocator* salloc = scratch.allocator();
@@ -551,20 +563,21 @@ bool makima_pp_coefs(ArrayRef<f64> x, ArrayRef<f64> y, MutArrayRef<f64> coefs_co
 
     for (usize i = 0; i < nm1; ++i) {
         const f64 hi = h[i];
-        coefs_colmajor[i + 0 * nm1] = (d[i] + d[i + 1] - 2.0 * delta[i]) / (hi * hi);
-        coefs_colmajor[i + 1 * nm1] = (3.0 * delta[i] - 2.0 * d[i] - d[i + 1]) / hi;
-        coefs_colmajor[i + 2 * nm1] = d[i];
-        coefs_colmajor[i + 3 * nm1] = y[i];
+        coefs(i, 0) = (d[i] + d[i + 1] - 2.0 * delta[i]) / (hi * hi);
+        coefs(i, 1) = (3.0 * delta[i] - 2.0 * d[i] - d[i + 1]) / hi;
+        coefs(i, 2) = d[i];
+        coefs(i, 3) = y[i];
     }
-    return true;
+    return Error::ok();
 }
 
-bool ppval(ArrayRef<f64> breaks, ArrayRef<f64> coefs_colmajor, usize pieces, usize order,
-           ArrayRef<f64> xq, MutArrayRef<f64> out) noexcept {
-    if (pieces == 0 || order == 0 || breaks.size() < pieces + 1 ||
-        coefs_colmajor.size() / order < pieces || out.size() < xq.size() ||
-        !is_strictly_increasing(ArrayRef<f64>(breaks.data(), pieces + 1))) {
-        return false;
+Error ppval(ArrayRef<f64> breaks, MatRef<f64> coefs, ArrayRef<f64> xq,
+            MutArrayRef<f64> out) noexcept {
+    const usize pieces = coefs.rows();
+    const usize order = coefs.cols();
+    if (pieces == 0 || order == 0 || breaks.size() != pieces + 1 || out.size() < xq.size() ||
+        !is_strictly_increasing(breaks)) {
+        return ErrorCode::InvalidArgument;
     }
     const usize nq = xq.size();
     for (usize i = 0; i < nq; ++i) {
@@ -579,7 +592,6 @@ bool ppval(ArrayRef<f64> breaks, ArrayRef<f64> coefs_colmajor, usize pieces, usi
         } else if (xi >= breaks[pieces]) {
             j = pieces - 1;
         } else {
-            // Binary search for largest j in [0, pieces-1] with breaks[j] <= xi.
             usize lo = 0;
             usize hi = pieces - 1;
             while (lo < hi) {
@@ -593,53 +605,61 @@ bool ppval(ArrayRef<f64> breaks, ArrayRef<f64> coefs_colmajor, usize pieces, usi
             j = lo;
         }
         const f64 u = xi - breaks[j];
-        f64 y = coefs_colmajor[j];
+        f64 y = coefs(j, 0);
         for (usize k = 1; k < order; ++k) {
-            y = y * u + coefs_colmajor[k * pieces + j];
+            y = y * u + coefs(j, k);
         }
         out[i] = y;
     }
-    return true;
+    return Error::ok();
 }
 
 // ============================================================================
 // 4. 2D & 3D Gridded Interpolation
 // ============================================================================
 
-bool interp2_pointwise(ArrayRef<f64> v_colmajor, usize rows, usize cols, ArrayRef<f64> x_grid,
-                       ArrayRef<f64> y_grid, ArrayRef<f64> xq, ArrayRef<f64> yq,
-                       MutArrayRef<f64> out, Interp2Method method, Allocator* scratch_alloc) {
-    if (rows < 2 || cols < 2 || x_grid.size() != cols || y_grid.size() != rows ||
-        v_colmajor.size() / cols < rows) {
-        return false;
+Error interp2_pointwise(MatRef<f64> v, ArrayRef<f64> x_grid, ArrayRef<f64> y_grid,
+                        ArrayRef<f64> xq, ArrayRef<f64> yq, MutArrayRef<f64> out,
+                        Allocator* scratch_alloc) {
+    return interp2_pointwise(v, x_grid, y_grid, xq, yq, Interp2Method::Linear, out, scratch_alloc);
+}
+
+Error interp2_pointwise(MatRef<f64> v, ArrayRef<f64> x_grid, ArrayRef<f64> y_grid,
+                        ArrayRef<f64> xq, ArrayRef<f64> yq, Interp2Method method,
+                        MutArrayRef<f64> out, Allocator* scratch_alloc) {
+    const usize rows = v.rows();
+    const usize cols = v.cols();
+    if (rows < 2 || cols < 2 || x_grid.size() != cols || y_grid.size() != rows) {
+        return ErrorCode::InvalidArgument;
     }
-    if (xq.size() != yq.size() || out.size() < xq.size()) return false;
-    if (!is_strictly_increasing(x_grid) || !is_strictly_increasing(y_grid)) return false;
+    if (xq.size() != yq.size() || out.size() < xq.size()) return ErrorCode::InvalidArgument;
+    if (!is_strictly_increasing(x_grid) || !is_strictly_increasing(y_grid)) {
+        return ErrorCode::InvalidArgument;
+    }
 
     const usize nq = xq.size();
-    if (nq == 0) return true;
+    if (nq == 0) return Error::ok();
 
     ArenaTemp scratch = get_scratch(scratch_alloc);
     Allocator* salloc = scratch.allocator();
 
     if (method == Interp2Method::Cubic) {
         if (rows < 3 || cols < 3 || !is_uniform_grid(x_grid) || !is_uniform_grid(y_grid)) {
-            return false;
+            return ErrorCode::InvalidArgument;
         }
         Array<f64> vpad(salloc);
-        build_vpad_2d(v_colmajor.data(), rows, cols, vpad);
+        build_vpad_2d(v, vpad);
         for (usize k = 0; k < nq; ++k) {
-            out[k] = sample_2d_basic(v_colmajor.data(), vpad.data(), rows, cols, x_grid.data(),
-                                     y_grid.data(), xq[k], yq[k], method);
+            out[k] = sample_2d_basic(v, vpad.data(), x_grid.data(), y_grid.data(), xq[k], yq[k],
+                                     method);
         }
-        return true;
+        return Error::ok();
     }
 
     if (method == Interp2Method::Spline) {
-        // Transpose V to row-major once; precompute x-direction spline sigma per row.
         Array<f64> vrow(rows * cols, salloc);
         for (usize i = 0; i < rows; ++i) {
-            for (usize j = 0; j < cols; ++j) vrow[i * cols + j] = v_colmajor[j * rows + i];
+            for (usize j = 0; j < cols; ++j) vrow[i * cols + j] = v(i, j);
         }
         Array<f64> col_tmp(rows, salloc);
         if (cols >= 3) {
@@ -667,108 +687,118 @@ bool interp2_pointwise(ArrayRef<f64> v_colmajor, usize rows, usize cols, ArrayRe
                 for (usize i = 0; i < rows; ++i) {
                     const f64* rptr = vrow.data() + i * cols;
                     const f64* sptr = row_sigmas.data() + i * cols;
-                    col_tmp[i] = sptr[ix] * c0 + sptr[ix + 1] * c1 + rptr[ix] * w0 + rptr[ix + 1] * w1;
+                    col_tmp[i] =
+                        sptr[ix] * c0 + sptr[ix + 1] * c1 + rptr[ix] * w0 + rptr[ix + 1] * w1;
                 }
                 eval_spline(y_grid.data(), col_tmp.data(), rows, &yq[k], 1, &out[k], salloc);
             }
         } else {
             for (usize k = 0; k < nq; ++k) {
                 for (usize i = 0; i < rows; ++i) {
-                    eval_linear(x_grid.data(), vrow.data() + i * cols, cols, &xq[k], 1, &col_tmp[i]);
+                    eval_linear(x_grid.data(), vrow.data() + i * cols, cols, &xq[k], 1,
+                                &col_tmp[i]);
                 }
                 eval_spline(y_grid.data(), col_tmp.data(), rows, &yq[k], 1, &out[k], salloc);
             }
         }
-        return true;
+        return Error::ok();
     }
 
     for (usize k = 0; k < nq; ++k) {
-        out[k] = sample_2d_basic(v_colmajor.data(), nullptr, rows, cols, x_grid.data(),
-                                 y_grid.data(), xq[k], yq[k], method);
+        out[k] = sample_2d_basic(v, nullptr, x_grid.data(), y_grid.data(), xq[k], yq[k], method);
     }
-    return true;
+    return Error::ok();
 }
 
-bool interp2_grid(ArrayRef<f64> v_colmajor, usize rows, usize cols, ArrayRef<f64> x_grid,
-                  ArrayRef<f64> y_grid, ArrayRef<f64> xq_cols, ArrayRef<f64> yq_rows,
-                  MutArrayRef<f64> out_colmajor, Interp2Method method, Allocator* scratch_alloc) {
-    if (rows < 2 || cols < 2 || x_grid.size() != cols || y_grid.size() != rows ||
-        v_colmajor.size() / cols < rows) {
-        return false;
+Error interp2_grid(MatRef<f64> v, ArrayRef<f64> x_grid, ArrayRef<f64> y_grid,
+                   ArrayRef<f64> xq_cols, ArrayRef<f64> yq_rows, MutMatRef<f64> out,
+                   Allocator* scratch_alloc) {
+    return interp2_grid(v, x_grid, y_grid, xq_cols, yq_rows, Interp2Method::Linear, out,
+                        scratch_alloc);
+}
+
+Error interp2_grid(MatRef<f64> v, ArrayRef<f64> x_grid, ArrayRef<f64> y_grid,
+                   ArrayRef<f64> xq_cols, ArrayRef<f64> yq_rows, Interp2Method method,
+                   MutMatRef<f64> out, Allocator* scratch_alloc) {
+    const usize rows = v.rows();
+    const usize cols = v.cols();
+    if (rows < 2 || cols < 2 || x_grid.size() != cols || y_grid.size() != rows) {
+        return ErrorCode::InvalidArgument;
     }
     const usize nx = xq_cols.size();
     const usize ny = yq_rows.size();
-    if (nx > 0 && ny > 0 && out_colmajor.size() / nx < ny) return false;
-    if (!is_strictly_increasing(x_grid) || !is_strictly_increasing(y_grid)) return false;
-    if (nx == 0 || ny == 0) return true;
+    if (!is_strictly_increasing(x_grid) || !is_strictly_increasing(y_grid)) {
+        return ErrorCode::InvalidArgument;
+    }
+    if (nx == 0 || ny == 0) return Error::ok();
+    if (out.rows() != ny || out.cols() != nx) return ErrorCode::InvalidArgument;
 
     ArenaTemp scratch = get_scratch(scratch_alloc);
     Allocator* salloc = scratch.allocator();
 
     if (method == Interp2Method::Cubic) {
         if (rows < 3 || cols < 3 || !is_uniform_grid(x_grid) || !is_uniform_grid(y_grid)) {
-            return false;
+            return ErrorCode::InvalidArgument;
         }
         Array<f64> vpad(salloc);
-        build_vpad_2d(v_colmajor.data(), rows, cols, vpad);
+        build_vpad_2d(v, vpad);
         for (usize j = 0; j < nx; ++j) {
             for (usize i = 0; i < ny; ++i) {
-                out_colmajor[j * ny + i] =
-                    sample_2d_basic(v_colmajor.data(), vpad.data(), rows, cols, x_grid.data(),
-                                    y_grid.data(), xq_cols[j], yq_rows[i], method);
+                out(i, j) = sample_2d_basic(v, vpad.data(), x_grid.data(), y_grid.data(),
+                                            xq_cols[j], yq_rows[i], method);
             }
         }
-        return true;
+        return Error::ok();
     }
 
     if (method == Interp2Method::Spline) {
-        // Separable tensor-product spline: interpolate each row along x_grid -> (rows x nx),
-        // then each column along y_grid -> (ny x nx).
         Array<f64> vrow(cols, salloc);
         Array<f64> mid_colmajor(rows * nx, salloc);
         Array<f64> row_out(nx, salloc);
         for (usize i = 0; i < rows; ++i) {
-            for (usize j = 0; j < cols; ++j) vrow[j] = v_colmajor[j * rows + i];
-            eval_spline(x_grid.data(), vrow.data(), cols, xq_cols.data(), nx, row_out.data(), salloc);
+            for (usize j = 0; j < cols; ++j) vrow[j] = v(i, j);
+            eval_spline(x_grid.data(), vrow.data(), cols, xq_cols.data(), nx, row_out.data(),
+                        salloc);
             for (usize j = 0; j < nx; ++j) mid_colmajor[j * rows + i] = row_out[j];
         }
         for (usize j = 0; j < nx; ++j) {
             eval_spline(y_grid.data(), mid_colmajor.data() + j * rows, rows, yq_rows.data(), ny,
-                        out_colmajor.data() + j * ny, salloc);
+                        out.data() + j * ny, salloc);
         }
-        return true;
+        return Error::ok();
     }
 
     for (usize j = 0; j < nx; ++j) {
         for (usize i = 0; i < ny; ++i) {
-            out_colmajor[j * ny + i] =
-                sample_2d_basic(v_colmajor.data(), nullptr, rows, cols, x_grid.data(),
-                                y_grid.data(), xq_cols[j], yq_rows[i], method);
+            out(i, j) = sample_2d_basic(v, nullptr, x_grid.data(), y_grid.data(), xq_cols[j],
+                                        yq_rows[i], method);
         }
     }
-    return true;
+    return Error::ok();
 }
 
-bool interp3_pointwise(ArrayRef<f64> v_colmajor, usize rows, usize cols, usize pages,
-                       ArrayRef<f64> x_grid, ArrayRef<f64> y_grid, ArrayRef<f64> z_grid,
-                       ArrayRef<f64> xq, ArrayRef<f64> yq, ArrayRef<f64> zq, MutArrayRef<f64> out,
-                       Interp2Method method) noexcept {
-    if (method != Interp2Method::Linear && method != Interp2Method::Nearest) return false;
+Error interp3_pointwise(ColMdRef<f64, 3> v, ArrayRef<f64> x_grid, ArrayRef<f64> y_grid,
+                        ArrayRef<f64> z_grid, ArrayRef<f64> xq, ArrayRef<f64> yq,
+                        ArrayRef<f64> zq, MutArrayRef<f64> out) noexcept {
+    return interp3_pointwise(v, x_grid, y_grid, z_grid, xq, yq, zq, Interp3Method::Linear, out);
+}
+
+Error interp3_pointwise(ColMdRef<f64, 3> v, ArrayRef<f64> x_grid, ArrayRef<f64> y_grid,
+                        ArrayRef<f64> z_grid, ArrayRef<f64> xq, ArrayRef<f64> yq,
+                        ArrayRef<f64> zq, Interp3Method method, MutArrayRef<f64> out) noexcept {
+    const usize rows = v.extent(0);
+    const usize cols = v.extent(1);
+    const usize pages = v.extent(2);
     if (rows < 2 || cols < 2 || pages < 2 || x_grid.size() != cols || y_grid.size() != rows ||
-        z_grid.size() != pages || v_colmajor.size() / cols < rows ||
-        v_colmajor.size() / (rows * cols) < pages) {
-        return false;
+        z_grid.size() != pages) {
+        return ErrorCode::InvalidArgument;
     }
     const usize nq = xq.size();
-    if (yq.size() != nq || zq.size() != nq || out.size() < nq) return false;
+    if (yq.size() != nq || zq.size() != nq || out.size() < nq) return ErrorCode::InvalidArgument;
     if (!is_strictly_increasing(x_grid) || !is_strictly_increasing(y_grid) ||
         !is_strictly_increasing(z_grid)) {
-        return false;
+        return ErrorCode::InvalidArgument;
     }
-
-    auto val = [&](usize i, usize j, usize k) noexcept {
-        return v_colmajor[k * rows * cols + j * rows + i];
-    };
 
     const f64 nan = Limits<f64>::quiet_nan();
     for (usize q = 0; q < nq; ++q) {
@@ -779,25 +809,25 @@ bool interp3_pointwise(ArrayRef<f64> v_colmajor, usize rows, usize cols, usize p
             out[q] = nan;
             continue;
         }
-        if (method == Interp2Method::Nearest) {
+        if (method == Interp3Method::Nearest) {
             const usize cx = (xq[q] - x_grid[ix] <= x_grid[ix + 1] - xq[q]) ? ix : (ix + 1);
             const usize cy = (yq[q] - y_grid[iy] <= y_grid[iy + 1] - yq[q]) ? iy : (iy + 1);
             const usize cz = (zq[q] - z_grid[iz] <= z_grid[iz + 1] - zq[q]) ? iz : (iz + 1);
-            out[q] = val(cy, cx, cz);
+            out[q] = v(cy, cx, cz);
             continue;
         }
         const f64 tx = (xq[q] - x_grid[ix]) / (x_grid[ix + 1] - x_grid[ix]);
         const f64 ty = (yq[q] - y_grid[iy]) / (y_grid[iy + 1] - y_grid[iy]);
         const f64 tz = (zq[q] - z_grid[iz]) / (z_grid[iz + 1] - z_grid[iz]);
-        const f64 c00 = (1.0 - tx) * val(iy, ix, iz) + tx * val(iy, ix + 1, iz);
-        const f64 c10 = (1.0 - tx) * val(iy + 1, ix, iz) + tx * val(iy + 1, ix + 1, iz);
-        const f64 c01 = (1.0 - tx) * val(iy, ix, iz + 1) + tx * val(iy, ix + 1, iz + 1);
-        const f64 c11 = (1.0 - tx) * val(iy + 1, ix, iz + 1) + tx * val(iy + 1, ix + 1, iz + 1);
+        const f64 c00 = (1.0 - tx) * v(iy, ix, iz) + tx * v(iy, ix + 1, iz);
+        const f64 c10 = (1.0 - tx) * v(iy + 1, ix, iz) + tx * v(iy + 1, ix + 1, iz);
+        const f64 c01 = (1.0 - tx) * v(iy, ix, iz + 1) + tx * v(iy, ix + 1, iz + 1);
+        const f64 c11 = (1.0 - tx) * v(iy + 1, ix, iz + 1) + tx * v(iy + 1, ix + 1, iz + 1);
         const f64 c0 = (1.0 - ty) * c00 + ty * c10;
         const f64 c1 = (1.0 - ty) * c01 + ty * c11;
         out[q] = (1.0 - tz) * c0 + tz * c1;
     }
-    return true;
+    return Error::ok();
 }
 
 } // namespace keel::interp

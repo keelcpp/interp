@@ -5,12 +5,12 @@
 
 namespace keel::interp {
 
-bool aveknt(ArrayRef<f64> t, i32 k, MutArrayRef<f64> out) noexcept {
+Error aveknt(ArrayRef<f64> t, i32 k, MutArrayRef<f64> out) noexcept {
     const usize n = t.size();
-    if (k < 2 || as<usize>(k) > n) return false;
+    if (k < 2 || as<usize>(k) > n) return ErrorCode::InvalidArgument;
     const usize m = n - as<usize>(k);
-    if (out.size() < m) return false;
-    if (m == 0) return true;
+    if (out.size() < m) return ErrorCode::InvalidArgument;
+    if (m == 0) return Error::ok();
     const f64 inv = 1.0 / as<f64>(k - 1);
     const usize ku = as<usize>(k);
     for (usize i = 0; i < m; ++i) {
@@ -18,52 +18,48 @@ bool aveknt(ArrayRef<f64> t, i32 k, MutArrayRef<f64> out) noexcept {
         for (usize j = 1; j < ku; ++j) sum += t[i + j];
         out[i] = sum * inv;
     }
-    return true;
+    return Error::ok();
 }
 
-bool augknt(ArrayRef<f64> knots, i32 k, MutArrayRef<f64> out) noexcept {
+Error augknt(ArrayRef<f64> knots, i32 k, MutArrayRef<f64> out) noexcept {
     const usize n = knots.size();
-    if (k < 1 || n < 2) return false;
+    if (k < 1 || n < 2) return ErrorCode::InvalidArgument;
     const usize ku = as<usize>(k);
     const usize extra = 2 * (ku - 1);
-    if (extra > Limits<usize>::kMax - n) return false;
+    if (extra > Limits<usize>::kMax - n) return ErrorCode::InvalidArgument;
     const usize out_n = n + extra;
-    if (out.size() < out_n) return false;
+    if (out.size() < out_n) return ErrorCode::InvalidArgument;
     const f64 first = knots[0];
     const f64 last = knots[n - 1];
     usize idx = 0;
     for (usize i = 0; i < ku; ++i) out[idx++] = first;
     for (usize i = 1; i + 1 < n; ++i) out[idx++] = knots[i];
     for (usize i = 0; i < ku; ++i) out[idx++] = last;
-    return true;
+    return Error::ok();
 }
 
-bool brk2knt(ArrayRef<f64> breaks, ArrayRef<usize> mults, Array<f64>& out_knots,
-             Allocator* alloc) {
+Result<Array<f64>> brk2knt(ArrayRef<f64> breaks, ArrayRef<usize> mults, Allocator* alloc) {
     const usize n = breaks.size();
-    if (mults.size() != n) return false;
+    if (mults.size() != n) return ErrorCode::InvalidArgument;
     usize total = 0;
     for (usize i = 0; i < n; ++i) {
-        if (mults[i] > Limits<usize>::kMax - total) return false;
+        if (mults[i] > Limits<usize>::kMax - total) return ErrorCode::InvalidArgument;
         total += mults[i];
     }
-    out_knots = Array<f64>(alloc);
-    out_knots.resize(total);
+    Array<f64> out_knots(total, alloc);
     usize idx = 0;
     for (usize i = 0; i < n; ++i) {
         const usize mi = mults[i];
         const f64 bi = breaks[i];
         for (usize j = 0; j < mi; ++j) out_knots[idx++] = bi;
     }
-    return true;
+    return out_knots;
 }
 
-void knt2brk(ArrayRef<f64> knots, Array<f64>& out_breaks, Array<usize>& out_mults,
-             Allocator* alloc) {
-    out_breaks = Array<f64>(alloc);
-    out_mults = Array<usize>(alloc);
+KnotBreaks knt2brk(ArrayRef<f64> knots, Allocator* alloc) {
+    KnotBreaks res{Array<f64>(alloc), Array<usize>(alloc)};
     const usize n = knots.size();
-    if (n == 0) return;
+    if (n == 0) return res;
     f64 cur = knots[0];
     usize cnt = 1;
     for (usize i = 1; i < n; ++i) {
@@ -71,32 +67,35 @@ void knt2brk(ArrayRef<f64> knots, Array<f64>& out_breaks, Array<usize>& out_mult
         if (ki == cur) {
             ++cnt;
         } else {
-            out_breaks.push_back(cur);
-            out_mults.push_back(cnt);
+            res.breaks.push_back(cur);
+            res.mults.push_back(cnt);
             cur = ki;
             cnt = 1;
         }
     }
-    out_breaks.push_back(cur);
-    out_mults.push_back(cnt);
+    res.breaks.push_back(cur);
+    res.mults.push_back(cnt);
+    return res;
 }
 
-bool ppval_nd(ArrayRef<f64> breaks, ArrayRef<f64> coefs_colmajor, usize pieces, usize order,
-              usize dim, ArrayRef<f64> xq, MutArrayRef<f64> out_colmajor) noexcept {
-    if (pieces == 0 || order == 0 || dim == 0) return false;
-    if (dim > Limits<usize>::kMax / pieces) return false;
+Error ppval_nd(ArrayRef<f64> breaks, MatRef<f64> coefs, usize dim, ArrayRef<f64> xq,
+               MutMatRef<f64> out) noexcept {
+    if (breaks.size() < 2 || dim == 0) return ErrorCode::InvalidArgument;
+    const usize pieces = breaks.size() - 1;
+    const usize order = coefs.cols();
+    if (order == 0 || dim > Limits<usize>::kMax / pieces) return ErrorCode::InvalidArgument;
     const usize rows = dim * pieces;
-    if (breaks.size() < pieces + 1 || coefs_colmajor.size() / order < rows ||
-        (xq.size() > 0 && out_colmajor.size() / dim < xq.size()) ||
-        !is_strictly_increasing(ArrayRef<f64>(breaks.data(), pieces + 1))) {
-        return false;
+    if (coefs.rows() != rows || !is_strictly_increasing(breaks)) {
+        return ErrorCode::InvalidArgument;
     }
     const usize nq = xq.size();
+    if (nq == 0) return Error::ok();
+    if (out.rows() != dim || out.cols() != nq) return ErrorCode::InvalidArgument;
     for (usize i = 0; i < nq; ++i) {
         const f64 xi = xq[i];
         if (is_nan(xi)) {
             for (usize r = 0; r < dim; ++r) {
-                out_colmajor[r + i * dim] = Limits<f64>::quiet_nan();
+                out(r, i) = Limits<f64>::quiet_nan();
             }
             continue;
         }
@@ -121,81 +120,98 @@ bool ppval_nd(ArrayRef<f64> breaks, ArrayRef<f64> coefs_colmajor, usize pieces, 
         const f64 u = xi - breaks[j];
         for (usize r = 0; r < dim; ++r) {
             const usize row = r + j * dim;
-            f64 y = coefs_colmajor[row];
+            f64 y = coefs(row, 0);
             for (usize m = 1; m < order; ++m) {
-                y = y * u + coefs_colmajor[row + m * rows];
+                y = y * u + coefs(row, m);
             }
-            out_colmajor[r + i * dim] = y;
+            out(r, i) = y;
         }
     }
-    return true;
+    return Error::ok();
 }
 
-bool pp_deriv(ArrayRef<f64> coefs_colmajor, usize pieces, usize order, usize dim, i32 deriv_order,
-              Array<f64>& out_coefs_colmajor, usize& out_order, Allocator* alloc) {
-    if (pieces == 0 || order == 0 || dim == 0 || deriv_order < 0) return false;
-    if (dim > Limits<usize>::kMax / pieces) return false;
-    const usize rows = dim * pieces;
-    if (coefs_colmajor.size() / order < rows) return false;
+Error pp_deriv_into(MatRef<f64> coefs, i32 deriv_order, MutMatRef<f64> out_coefs) noexcept {
+    const usize rows = coefs.rows();
+    const usize order = coefs.cols();
+    if (rows == 0 || order == 0 || deriv_order < 0) return ErrorCode::InvalidArgument;
+    const usize out_order = pp_deriv_order(order, deriv_order);
+    if (out_coefs.rows() != rows || out_coefs.cols() != out_order) {
+        return ErrorCode::InvalidArgument;
+    }
 
     if (deriv_order == 0) {
-        out_order = order;
-        out_coefs_colmajor = Array<f64>(rows * order, alloc);
-        for (usize i = 0; i < rows * order; ++i) out_coefs_colmajor[i] = coefs_colmajor[i];
-        return true;
+        for (usize m = 0; m < order; ++m) {
+            for (usize r = 0; r < rows; ++r) out_coefs(r, m) = coefs(r, m);
+        }
+        return Error::ok();
     }
     if (as<usize>(deriv_order) >= order) {
-        out_order = 1;
-        out_coefs_colmajor = Array<f64>(rows, 0.0, alloc);
-        return true;
+        for (usize r = 0; r < rows; ++r) out_coefs(r, 0) = 0.0;
+        return Error::ok();
     }
 
     const usize d_ord = as<usize>(deriv_order);
-    out_order = order - d_ord;
-    out_coefs_colmajor = Array<f64>(rows * out_order, 0.0, alloc);
     for (usize m = 0; m < out_order; ++m) {
-        // Falling factorial: (order - 1 - m) * ... * (order - m - d_ord)
         f64 factor = 1.0;
         const usize deg = order - 1 - m;
         for (usize s = 0; s < d_ord; ++s) {
             factor *= as<f64>(deg - s);
         }
         for (usize r = 0; r < rows; ++r) {
-            out_coefs_colmajor[r + m * rows] = coefs_colmajor[r + m * rows] * factor;
+            out_coefs(r, m) = coefs(r, m) * factor;
         }
     }
-    return true;
+    return Error::ok();
 }
 
-bool pp_integ(ArrayRef<f64> breaks, ArrayRef<f64> coefs_colmajor, usize pieces, usize order,
-              usize dim, MutArrayRef<f64> out_coefs_colmajor) noexcept {
-    if (pieces == 0 || order == 0 || dim == 0) return false;
-    if (dim > Limits<usize>::kMax / pieces) return false;
+Result<PpDerivResult> pp_deriv(MatRef<f64> coefs, i32 deriv_order, Allocator* alloc) {
+    const usize rows = coefs.rows();
+    const usize order = coefs.cols();
+    if (rows == 0 || order == 0 || deriv_order < 0) return ErrorCode::InvalidArgument;
+    const usize out_order = pp_deriv_order(order, deriv_order);
+    if (rows > Limits<usize>::kMax / out_order) return ErrorCode::InvalidArgument;
+
+    PpDerivResult res{Array<f64>(rows * out_order, 0.0, alloc), rows, out_order};
+    KEEL_TRY(pp_deriv_into(coefs, deriv_order,
+                           MutMatRef<f64>(MutArrayRef<f64>(res.coefs), rows, out_order)));
+    return res;
+}
+
+Error pp_integ(ArrayRef<f64> breaks, MatRef<f64> coefs, MutMatRef<f64> out_coefs) noexcept {
+    return pp_integ(breaks, coefs, 1, out_coefs);
+}
+
+Error pp_integ(ArrayRef<f64> breaks, MatRef<f64> coefs, usize dim,
+               MutMatRef<f64> out_coefs) noexcept {
+    if (breaks.size() < 2 || dim == 0) return ErrorCode::InvalidArgument;
+    const usize pieces = breaks.size() - 1;
+    const usize order = coefs.cols();
+    if (order == 0 || order == Limits<usize>::kMax || dim > Limits<usize>::kMax / pieces) {
+        return ErrorCode::InvalidArgument;
+    }
     const usize rows = dim * pieces;
     const usize new_order = order + 1;
-    if (breaks.size() < pieces + 1 || coefs_colmajor.size() / order < rows ||
-        out_coefs_colmajor.size() / new_order < rows ||
-        !is_strictly_increasing(ArrayRef<f64>(breaks.data(), pieces + 1))) {
-        return false;
+    if (coefs.rows() != rows || out_coefs.rows() != rows || out_coefs.cols() != new_order ||
+        !is_strictly_increasing(breaks)) {
+        return ErrorCode::InvalidArgument;
     }
     for (usize r = 0; r < dim; ++r) {
         f64 prev_const = 0.0;
         for (usize j = 0; j < pieces; ++j) {
             const usize row = r + j * dim;
             for (usize m = 0; m < order; ++m) {
-                out_coefs_colmajor[row + m * rows] =
-                    coefs_colmajor[row + m * rows] / as<f64>(order - m);
+                out_coefs(row, m) = coefs(row, m) / as<f64>(order - m);
             }
-            out_coefs_colmajor[row + order * rows] = prev_const;
+            out_coefs(row, order) = prev_const;
             const f64 h = breaks[j + 1] - breaks[j];
-            f64 y = out_coefs_colmajor[row];
+            f64 y = out_coefs(row, 0);
             for (usize m = 1; m < order; ++m) {
-                y = y * h + out_coefs_colmajor[row + m * rows];
+                y = y * h + out_coefs(row, m);
             }
             prev_const += y * h;
         }
     }
-    return true;
+    return Error::ok();
 }
 
 } // namespace keel::interp
