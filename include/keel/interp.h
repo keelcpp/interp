@@ -118,11 +118,11 @@ enum class Interp3Method : u8 {
 /// 3D pointwise gridded interpolation on column-major `v` of shape `(rows x cols x pages)`
 /// (`meshgrid` convention: `v(row, col, page)` samples `(x_grid[col], y_grid[row], z_grid[page])`,
 /// with `x_grid.size() == cols`, `y_grid.size() == rows`, `z_grid.size() == pages`).
-[[nodiscard]] Error interp3_pointwise(ColMdRef<f64, 3> v, ArrayRef<f64> x_grid, ArrayRef<f64> y_grid,
+[[nodiscard]] Error interp3_pointwise(VolRef<f64> v, ArrayRef<f64> x_grid, ArrayRef<f64> y_grid,
                                       ArrayRef<f64> z_grid, ArrayRef<f64> xq, ArrayRef<f64> yq,
                                       ArrayRef<f64> zq, MutArrayRef<f64> out) noexcept;
 
-[[nodiscard]] Error interp3_pointwise(ColMdRef<f64, 3> v, ArrayRef<f64> x_grid, ArrayRef<f64> y_grid,
+[[nodiscard]] Error interp3_pointwise(VolRef<f64> v, ArrayRef<f64> x_grid, ArrayRef<f64> y_grid,
                                       ArrayRef<f64> z_grid, ArrayRef<f64> xq, ArrayRef<f64> yq,
                                       ArrayRef<f64> zq, Interp3Method method,
                                       MutArrayRef<f64> out) noexcept;

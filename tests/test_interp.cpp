@@ -203,7 +203,7 @@ void test_interp2_and_interp3() {
             }
         }
     }
-    const keel::ColMdRef<keel::f64, 3> v3_ref(v3, 2, 2, 2);
+    const keel::VolRef<keel::f64> v3_ref(v3, 2, 2, 2);
     const keel::f64 q3x[1] = {0.25};
     const keel::f64 q3y[1] = {0.5};
     const keel::f64 q3z[1] = {0.75};
@@ -370,7 +370,7 @@ void dump_reference() {
     const keel::f64 q3y[2] = {0.0, 1.25};
     const keel::f64 q3z[2] = {0.8, 1.6};
     keel::f64 out3[2] = {};
-    (void)keel::interp::interp3_pointwise(keel::ColMdRef<keel::f64, 3>(v3, 3, 3, 2), {g3x, 3},
+    (void)keel::interp::interp3_pointwise(keel::VolRef<keel::f64>(v3, 3, 3, 2), {g3x, 3},
                                           {g3y, 3}, {g3z, 2}, {q3x, 2}, {q3y, 2}, {q3z, 2},
                                           Interp3Method::Linear, {out3, 2});
     dump_f64_array("interp3_linear", out3);

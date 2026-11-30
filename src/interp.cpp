@@ -777,13 +777,13 @@ Error interp2_grid(MatRef<f64> v, ArrayRef<f64> x_grid, ArrayRef<f64> y_grid,
     return Error::ok();
 }
 
-Error interp3_pointwise(ColMdRef<f64, 3> v, ArrayRef<f64> x_grid, ArrayRef<f64> y_grid,
+Error interp3_pointwise(VolRef<f64> v, ArrayRef<f64> x_grid, ArrayRef<f64> y_grid,
                         ArrayRef<f64> z_grid, ArrayRef<f64> xq, ArrayRef<f64> yq,
                         ArrayRef<f64> zq, MutArrayRef<f64> out) noexcept {
     return interp3_pointwise(v, x_grid, y_grid, z_grid, xq, yq, zq, Interp3Method::Linear, out);
 }
 
-Error interp3_pointwise(ColMdRef<f64, 3> v, ArrayRef<f64> x_grid, ArrayRef<f64> y_grid,
+Error interp3_pointwise(VolRef<f64> v, ArrayRef<f64> x_grid, ArrayRef<f64> y_grid,
                         ArrayRef<f64> z_grid, ArrayRef<f64> xq, ArrayRef<f64> yq,
                         ArrayRef<f64> zq, Interp3Method method, MutArrayRef<f64> out) noexcept {
     const usize rows = v.extent(0);
