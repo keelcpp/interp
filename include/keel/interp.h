@@ -49,11 +49,12 @@ struct Interp1Options {
 
 /// 1D interpolation on strictly increasing knots `x` (length >= 2) and values `y`.
 /// Writes `xq.size()` interpolated values into `out`.
-Error interp1(ArrayRef<f64> x, ArrayRef<f64> y, ArrayRef<f64> xq, MutArrayRef<f64> out,
-              Allocator* scratch = nullptr);
+[[nodiscard]] Error interp1(ArrayRef<f64> x, ArrayRef<f64> y, ArrayRef<f64> xq, MutArrayRef<f64> out,
+                            Allocator* scratch = nullptr);
 
-Error interp1(ArrayRef<f64> x, ArrayRef<f64> y, ArrayRef<f64> xq, const Interp1Options& opts,
-              MutArrayRef<f64> out, Allocator* scratch = nullptr);
+[[nodiscard]] Error interp1(ArrayRef<f64> x, ArrayRef<f64> y, ArrayRef<f64> xq,
+                            const Interp1Options& opts, MutArrayRef<f64> out,
+                            Allocator* scratch = nullptr);
 
 // ============================================================================
 // 3. Piecewise Polynomial Builders & Evaluation (PP-Form)
@@ -61,21 +62,21 @@ Error interp1(ArrayRef<f64> x, ArrayRef<f64> y, ArrayRef<f64> xq, const Interp1O
 
 /// Builds not-a-knot cubic spline coefficients in column-major `coefs` of shape `(pieces x 4)`,
 /// where `pieces = x.size() - 1` and piece `i` evaluates `a*u^3 + b*u^2 + c*u + d` for `u = xq - x[i]`.
-Error spline_pp_coefs(ArrayRef<f64> x, ArrayRef<f64> y, MutMatRef<f64> coefs,
-                      Allocator* scratch = nullptr);
+[[nodiscard]] Error spline_pp_coefs(ArrayRef<f64> x, ArrayRef<f64> y, MutMatRef<f64> coefs,
+                                    Allocator* scratch = nullptr);
 
 /// Builds shape-preserving PCHIP cubic coefficients in column-major `coefs` of shape `(pieces x 4)`.
-Error pchip_pp_coefs(ArrayRef<f64> x, ArrayRef<f64> y, MutMatRef<f64> coefs,
-                     Allocator* scratch = nullptr);
+[[nodiscard]] Error pchip_pp_coefs(ArrayRef<f64> x, ArrayRef<f64> y, MutMatRef<f64> coefs,
+                                   Allocator* scratch = nullptr);
 
 /// Builds Modified Akima (makima) cubic coefficients in column-major `coefs` of shape `(pieces x 4)`.
-Error makima_pp_coefs(ArrayRef<f64> x, ArrayRef<f64> y, MutMatRef<f64> coefs,
-                      Allocator* scratch = nullptr);
+[[nodiscard]] Error makima_pp_coefs(ArrayRef<f64> x, ArrayRef<f64> y, MutMatRef<f64> coefs,
+                                    Allocator* scratch = nullptr);
 
 /// Evaluates a 1D piecewise polynomial with `breaks` (length `pieces + 1`) and column-major
 /// `coefs` of shape `(pieces x order)` (highest power first) at query points `xq`.
-Error ppval(ArrayRef<f64> breaks, MatRef<f64> coefs, ArrayRef<f64> xq,
-            MutArrayRef<f64> out) noexcept;
+[[nodiscard]] Error ppval(ArrayRef<f64> breaks, MatRef<f64> coefs, ArrayRef<f64> xq,
+                          MutArrayRef<f64> out) noexcept;
 
 // ============================================================================
 // 4. 2D & 3D Gridded Interpolation
@@ -93,35 +94,38 @@ enum class Interp3Method : u8 {
     Nearest = 1,
 };
 
-/// 2D pointwise gridded interpolation on column-major `v` of shape `(rows x cols)`,
-/// with `x_grid` (length `cols`) and `y_grid` (length `rows`).
-Error interp2_pointwise(MatRef<f64> v, ArrayRef<f64> x_grid, ArrayRef<f64> y_grid,
-                        ArrayRef<f64> xq, ArrayRef<f64> yq, MutArrayRef<f64> out,
-                        Allocator* scratch = nullptr);
+/// 2D pointwise gridded interpolation on column-major `v` of shape `(rows x cols)` (`meshgrid`
+/// convention: `v(row, col)` samples `(x_grid[col], y_grid[row])`, with `x_grid.size() == cols`
+/// and `y_grid.size() == rows`).
+[[nodiscard]] Error interp2_pointwise(MatRef<f64> v, ArrayRef<f64> x_grid, ArrayRef<f64> y_grid,
+                                      ArrayRef<f64> xq, ArrayRef<f64> yq, MutArrayRef<f64> out,
+                                      Allocator* scratch = nullptr);
 
-Error interp2_pointwise(MatRef<f64> v, ArrayRef<f64> x_grid, ArrayRef<f64> y_grid,
-                        ArrayRef<f64> xq, ArrayRef<f64> yq, Interp2Method method,
-                        MutArrayRef<f64> out, Allocator* scratch = nullptr);
+[[nodiscard]] Error interp2_pointwise(MatRef<f64> v, ArrayRef<f64> x_grid, ArrayRef<f64> y_grid,
+                                      ArrayRef<f64> xq, ArrayRef<f64> yq, Interp2Method method,
+                                      MutArrayRef<f64> out, Allocator* scratch = nullptr);
 
-/// 2D grid-expanded interpolation: evaluates at every `(xq_cols[j], yq_rows[i])` into
+/// 2D grid-expanded interpolation: evaluates at every `(xq_cols[col], yq_rows[row])` into
 /// column-major `out` of shape `(yq_rows.size() x xq_cols.size())`.
-Error interp2_grid(MatRef<f64> v, ArrayRef<f64> x_grid, ArrayRef<f64> y_grid,
-                   ArrayRef<f64> xq_cols, ArrayRef<f64> yq_rows, MutMatRef<f64> out,
-                   Allocator* scratch = nullptr);
+[[nodiscard]] Error interp2_grid(MatRef<f64> v, ArrayRef<f64> x_grid, ArrayRef<f64> y_grid,
+                                 ArrayRef<f64> xq_cols, ArrayRef<f64> yq_rows, MutMatRef<f64> out,
+                                 Allocator* scratch = nullptr);
 
-Error interp2_grid(MatRef<f64> v, ArrayRef<f64> x_grid, ArrayRef<f64> y_grid,
-                   ArrayRef<f64> xq_cols, ArrayRef<f64> yq_rows, Interp2Method method,
-                   MutMatRef<f64> out, Allocator* scratch = nullptr);
+[[nodiscard]] Error interp2_grid(MatRef<f64> v, ArrayRef<f64> x_grid, ArrayRef<f64> y_grid,
+                                 ArrayRef<f64> xq_cols, ArrayRef<f64> yq_rows, Interp2Method method,
+                                 MutMatRef<f64> out, Allocator* scratch = nullptr);
 
-/// 3D pointwise gridded interpolation on column-major `v` of shape `(rows x cols x pages)`,
-/// with `x_grid` (length `cols`), `y_grid` (length `rows`), `z_grid` (length `pages`).
-Error interp3_pointwise(ColMdRef<f64, 3> v, ArrayRef<f64> x_grid, ArrayRef<f64> y_grid,
-                        ArrayRef<f64> z_grid, ArrayRef<f64> xq, ArrayRef<f64> yq,
-                        ArrayRef<f64> zq, MutArrayRef<f64> out) noexcept;
+/// 3D pointwise gridded interpolation on column-major `v` of shape `(rows x cols x pages)`
+/// (`meshgrid` convention: `v(row, col, page)` samples `(x_grid[col], y_grid[row], z_grid[page])`,
+/// with `x_grid.size() == cols`, `y_grid.size() == rows`, `z_grid.size() == pages`).
+[[nodiscard]] Error interp3_pointwise(ColMdRef<f64, 3> v, ArrayRef<f64> x_grid, ArrayRef<f64> y_grid,
+                                      ArrayRef<f64> z_grid, ArrayRef<f64> xq, ArrayRef<f64> yq,
+                                      ArrayRef<f64> zq, MutArrayRef<f64> out) noexcept;
 
-Error interp3_pointwise(ColMdRef<f64, 3> v, ArrayRef<f64> x_grid, ArrayRef<f64> y_grid,
-                        ArrayRef<f64> z_grid, ArrayRef<f64> xq, ArrayRef<f64> yq,
-                        ArrayRef<f64> zq, Interp3Method method, MutArrayRef<f64> out) noexcept;
+[[nodiscard]] Error interp3_pointwise(ColMdRef<f64, 3> v, ArrayRef<f64> x_grid, ArrayRef<f64> y_grid,
+                                      ArrayRef<f64> z_grid, ArrayRef<f64> xq, ArrayRef<f64> yq,
+                                      ArrayRef<f64> zq, Interp3Method method,
+                                      MutArrayRef<f64> out) noexcept;
 
 // ============================================================================
 // 5. B-Spline Knot Utilities & Piecewise Polynomial Calculus
@@ -130,12 +134,18 @@ Error interp3_pointwise(ColMdRef<f64, 3> v, ArrayRef<f64> x_grid, ArrayRef<f64> 
 struct KnotBreaks {
     Array<f64> breaks;
     Array<usize> mults;
+
+    explicit KnotBreaks(Allocator* alloc = nullptr) noexcept : breaks(alloc), mults(alloc) {}
 };
 
 struct PpDerivResult {
     Array<f64> coefs;
     usize rows = 0;
     usize order = 0;
+
+    explicit PpDerivResult(Allocator* alloc = nullptr) noexcept : coefs(alloc) {}
+    PpDerivResult(Array<f64> coefs_in, usize rows_in, usize order_in) noexcept
+        : coefs(keel::move(coefs_in)), rows(rows_in), order(order_in) {}
 
     [[nodiscard]] MatRef<f64> view() const noexcept {
         return MatRef<f64>(coefs.as_ref(), rows, order);
@@ -144,15 +154,15 @@ struct PpDerivResult {
 
 /// Greville knot averages: `out[i] = mean(t[i+1 .. i+k-1])` for `i = 0 .. t.size() - k - 1`.
 /// Requires `2 <= k <= t.size()` and `out.size() >= t.size() - k`.
-Error aveknt(ArrayRef<f64> t, i32 k, MutArrayRef<f64> out) noexcept;
+[[nodiscard]] Error aveknt(ArrayRef<f64> t, i32 k, MutArrayRef<f64> out) noexcept;
 
 /// Augments knot sequence by replicating first and last knots to multiplicity `k`
 /// (`out.size()` must be at least `knots.size() + 2 * (k - 1)`).
-Error augknt(ArrayRef<f64> knots, i32 k, MutArrayRef<f64> out) noexcept;
+[[nodiscard]] Error augknt(ArrayRef<f64> knots, i32 k, MutArrayRef<f64> out) noexcept;
 
 /// Expands breakpoints and multiplicities into a repeated knot sequence.
-Result<Array<f64>> brk2knt(ArrayRef<f64> breaks, ArrayRef<usize> mults,
-                           Allocator* alloc = nullptr);
+[[nodiscard]] Result<Array<f64>> brk2knt(ArrayRef<f64> breaks, ArrayRef<usize> mults,
+                                         Allocator* alloc = nullptr);
 
 /// Compresses a knot sequence into run-length encoded breakpoints and multiplicities.
 [[nodiscard]] KnotBreaks knt2brk(ArrayRef<f64> knots, Allocator* alloc = nullptr);
@@ -160,8 +170,8 @@ Result<Array<f64>> brk2knt(ArrayRef<f64> breaks, ArrayRef<usize> mults,
 /// Evaluates a `dim`-valued piecewise polynomial (`coefs` of shape `(dim * pieces) x order`,
 /// highest power first, `breaks` of length `pieces + 1`) at query points `xq` into
 /// column-major `out` of shape `(dim x xq.size())`.
-Error ppval_nd(ArrayRef<f64> breaks, MatRef<f64> coefs, usize dim, ArrayRef<f64> xq,
-               MutMatRef<f64> out) noexcept;
+[[nodiscard]] Error ppval_nd(ArrayRef<f64> breaks, MatRef<f64> coefs, usize dim, ArrayRef<f64> xq,
+                             MutMatRef<f64> out) noexcept;
 
 /// Computes the output polynomial order when differentiating a PP of `order` `deriv_order` times.
 [[nodiscard]] constexpr usize pp_deriv_order(usize order, i32 deriv_order) noexcept {
@@ -172,18 +182,21 @@ Error ppval_nd(ArrayRef<f64> breaks, MatRef<f64> coefs, usize dim, ArrayRef<f64>
 
 /// Differentiates a piecewise polynomial `coefs` of shape `(rows x order)` `deriv_order` times (>= 0)
 /// into preallocated `out_coefs` of shape `(rows x pp_deriv_order(order, deriv_order))`.
-Error pp_deriv_into(MatRef<f64> coefs, i32 deriv_order, MutMatRef<f64> out_coefs) noexcept;
+[[nodiscard]] Error pp_deriv_into(MatRef<f64> coefs, i32 deriv_order,
+                                  MutMatRef<f64> out_coefs) noexcept;
 
 /// Differentiates a piecewise polynomial `coefs` of shape `(rows x order)` `deriv_order` times (>= 0).
-Result<PpDerivResult> pp_deriv(MatRef<f64> coefs, i32 deriv_order, Allocator* alloc = nullptr);
+[[nodiscard]] Result<PpDerivResult> pp_deriv(MatRef<f64> coefs, i32 deriv_order,
+                                             Allocator* alloc = nullptr);
 
 /// Integrates a 1D piecewise polynomial (`dim = 1`) across `breaks` with zero constant at `breaks[0]`.
 /// Writes column-major `pieces x (order + 1)` into `out_coefs`.
-Error pp_integ(ArrayRef<f64> breaks, MatRef<f64> coefs, MutMatRef<f64> out_coefs) noexcept;
+[[nodiscard]] Error pp_integ(ArrayRef<f64> breaks, MatRef<f64> coefs,
+                             MutMatRef<f64> out_coefs) noexcept;
 
 /// Integrates a `dim`-valued piecewise polynomial with continuity across `breaks` and zero constant
 /// at `breaks[0]`. Writes column-major `(dim * pieces) x (order + 1)` into `out_coefs`.
-Error pp_integ(ArrayRef<f64> breaks, MatRef<f64> coefs, usize dim,
-               MutMatRef<f64> out_coefs) noexcept;
+[[nodiscard]] Error pp_integ(ArrayRef<f64> breaks, MatRef<f64> coefs, usize dim,
+                             MutMatRef<f64> out_coefs) noexcept;
 
 } // namespace keel::interp

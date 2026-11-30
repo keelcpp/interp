@@ -57,7 +57,7 @@ Result<Array<f64>> brk2knt(ArrayRef<f64> breaks, ArrayRef<usize> mults, Allocato
 }
 
 KnotBreaks knt2brk(ArrayRef<f64> knots, Allocator* alloc) {
-    KnotBreaks res{Array<f64>(alloc), Array<usize>(alloc)};
+    KnotBreaks res(alloc);
     const usize n = knots.size();
     if (n == 0) return res;
     f64 cur = knots[0];
