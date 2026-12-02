@@ -1,4 +1,4 @@
-# keel::interp
+# stem::interp
 
 1D, 2D, and 3D gridded interpolation, cubic splines (not-a-knot, PCHIP, Modified Akima, Keys bicubic), and piecewise polynomial evaluation built on [`keel::keel`](https://github.com/keelcpp/keel).
 

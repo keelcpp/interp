@@ -1,9 +1,11 @@
-#include "keel/interp.h"
+#include "stem/interp.h"
 
 #include "keel/arena.h"
 #include "keel/math.h"
 
-namespace keel::interp {
+using namespace keel;
+
+namespace stem::interp {
 
 Error aveknt(ArrayRef<f64> t, i32 k, MutArrayRef<f64> out) noexcept {
     const usize n = t.size();
@@ -214,4 +216,4 @@ Error pp_integ(ArrayRef<f64> breaks, MatRef<f64> coefs, usize dim,
     return Error::ok();
 }
 
-} // namespace keel::interp
+} // namespace stem::interp

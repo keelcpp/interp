@@ -1,10 +1,12 @@
-#include "keel/interp.h"
+#include "stem/interp.h"
 
 #include "keel/arena.h"
 #include "keel/array.h"
 #include "keel/math.h"
 
-namespace keel::interp {
+using namespace keel;
+
+namespace stem::interp {
 
 namespace {
 
@@ -830,4 +832,4 @@ Error interp3_pointwise(VolRef<f64> v, ArrayRef<f64> x_grid, ArrayRef<f64> y_gri
     return Error::ok();
 }
 
-} // namespace keel::interp
+} // namespace stem::interp

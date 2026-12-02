@@ -8,7 +8,22 @@
 #include "keel/ref.h"
 #include "keel/result.h"
 
-namespace keel::interp {
+namespace stem::interp {
+
+using keel::Allocator;
+using keel::Array;
+using keel::ArrayRef;
+using keel::as;
+using keel::Error;
+using keel::f64;
+using keel::i32;
+using keel::MatRef;
+using keel::MutArrayRef;
+using keel::MutMatRef;
+using keel::Result;
+using keel::u8;
+using keel::usize;
+using keel::VolRef;
 
 // ============================================================================
 // 1. Grid Validation Helpers
@@ -201,4 +216,4 @@ struct PpDerivResult {
 [[nodiscard]] Error pp_integ(ArrayRef<f64> breaks, MatRef<f64> coefs, usize dim,
                              MutMatRef<f64> out_coefs) noexcept;
 
-} // namespace keel::interp
+} // namespace stem::interp
